@@ -12,6 +12,7 @@ groups:
   - bump-shared-files-in-symphony
   - bump-shared-files-in-blink-admin-panel-private
   - bump-shared-files-in-blink-terminal
+  - bump-shared-files-in-blink-routing
 - name: images
   jobs:
   - build-rust-concourse-image
@@ -1085,6 +1086,62 @@ jobs:
         GH_APP_PRIVATE_KEY: ((github-blinkbitcoin.github_app_private_key))
       run:
         path: repo/ci/tasks/open-pr.sh
+- name: bump-shared-files-in-blink-routing
+  serial: true
+  plan:
+  - in_parallel:
+    - get: shared-files
+      trigger: true
+    - get: blink-routing-repo
+  - task: bump-shared-files-blink-routing
+    config:
+      platform: linux
+      image_resource:
+        type: registry-image
+        source:
+          username: ((docker-creds.username))
+          password: ((docker-creds.password))
+          repository: us.gcr.io/galoy-org/galoy-deployments-pipeline
+      inputs:
+      - name: shared-files
+        path: repo
+      - name: blink-routing-repo
+        path: source-repo
+      outputs:
+      - name: source-repo
+      params:
+        FEATURES:
+        - nodejs
+        - docker
+        - chart
+      run:
+        path: repo/ci/tasks/bump-shared-files.sh
+  - put: blink-routing-pr-branch
+    params:
+      repository: source-repo
+      force: true
+  - task: open-source-pr
+    attempts: 3
+    config:
+      platform: linux
+      image_resource:
+        type: registry-image
+        source:
+          username: ((docker-creds.username))
+          password: ((docker-creds.password))
+          repository: us.gcr.io/galoy-org/galoy-deployments-pipeline
+      inputs:
+      - name: shared-files
+        path: repo
+      - name: blink-routing-repo
+        path: source-repo
+      params:
+        PR_BRANCH: bump-shared-tasks
+        BRANCH: main
+        GH_APP_ID: ((github-blinkbitcoin.github_app_id))
+        GH_APP_PRIVATE_KEY: ((github-blinkbitcoin.github_app_private_key))
+      run:
+        path: repo/ci/tasks/open-pr.sh
 - name: backup-org-to-gcp
   plan:
   - in_parallel:
@@ -1194,6 +1251,12 @@ resources:
     uri: git@github.com:blinkbitcoin/blink-terminal.git
     private_key: ((github-blinkbitcoin.private_key))
     branch: bump-shared-tasks
+- name: blink-routing-pr-branch
+  type: git
+  source:
+    uri: git@github.com:blinkbitcoin/blink-routing.git
+    private_key: ((github-blinkbitcoin.private_key))
+    branch: bump-shared-tasks
 - name: mavapay-client-repo
   type: git
   source:
@@ -1258,6 +1321,12 @@ resources:
   type: git
   source:
     uri: git@github.com:blinkbitcoin/blink-terminal.git
+    private_key: ((github-blinkbitcoin.private_key))
+    branch: main
+- name: blink-routing-repo
+  type: git
+  source:
+    uri: git@github.com:blinkbitcoin/blink-routing.git
     private_key: ((github-blinkbitcoin.private_key))
     branch: main
 - name: nodejs-image-def
