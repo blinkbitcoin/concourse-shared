@@ -17,28 +17,29 @@ copy; it is maintained here so every consumer can vendor it.
 
 ## Fragments
 
-The fragments keep their names and take an optional `site`:
+The fragments keep their names and take an optional `site`, which defaults to
+`site1`:
 
-| Without `site` (GCP, renders as before) | With `site` |
+| Default (`site="site1"`) | Legacy GCP (`site="gcp"`, rollback only) |
 | --- | --- |
-| `docker_host_pool()` | `docker_host_pool(site="site1")` |
-| `run_on_nix_host(name, cmd, additional_params={})` | `run_on_nix_host(name, cmd, additional_params={}, site="site1", workload_timeout_minutes=12)` |
-| `test_on_docker_host(container, additional_params={})` | `test_on_docker_host(container, additional_params={}, site="site1", workload_timeout_minutes=20)` |
+| `docker_host_pool()` | `docker_host_pool(site="gcp")` |
+| `run_on_nix_host(name, cmd, additional_params={}, workload_timeout_minutes=12)` | `run_on_nix_host(name, cmd, additional_params={}, site="gcp")` |
+| `test_on_docker_host(container, additional_params={}, workload_timeout_minutes=20)` | `test_on_docker_host(container, additional_params={}, site="gcp")` |
 
-`site` must look like `site1`; anything else fails the render.
-`workload_timeout_minutes` applies only with `site` and fails the render
-without it.
+`site` must be `gcp` or look like `site1`; anything else fails the render.
+`workload_timeout_minutes` applies only to SSH sites and fails the render with
+`site="gcp"`, whose tasks keep their fixed timeouts.
 
-A site's pool resource is named `docker-host-<site>`, so a pipeline can use the
-GCP pool and one or more sites at once while it migrates job by job. The tasks
-always read the claim from an input named `docker-host`; the fragment maps the
-site's resource to it. The GCP path stays available until every consumer has
-moved and is removed with the GCP hosts; `site` becomes required then.
+A site's pool resource is named `docker-host-<site>` (the GCP one stays
+`docker-host`), so a pipeline can use several pools at once. The tasks always
+read the claim from an input named `docker-host`; the fragment maps the site's
+resource to it. `site="gcp"` renders the GCP pool and tasks exactly as before
+and is removed with the GCP hosts.
 
 Adding a site needs no fragment change: admit its hosts to a new
 `docker-hosts-<site>` pool and pass that site name.
 
-What a job with `site` does:
+What a site job does:
 
 - Fetches `repo` and `pipeline-tasks` first, then claims one host and runs
   once (`attempts: 1`) on an untagged Linux worker. Fetching first means a
@@ -112,39 +113,80 @@ quarantined: no other job can take it. Before releasing it:
 
 ## Migrating a consumer
 
-One pull request per consumer repository, so each can be reverted on its own.
+A pipeline that calls the shared fragments without `site` moves to `site1`
+when it vendors a `concourse-shared` ref with this default: bump
+`ci/vendir.yml` and run `vendir sync`, or merge the propagated
+`bump-shared-tasks` PR. Passing `site="site1"` explicitly renders the same jobs.
+The bump PR only re-vendors; it does not touch `ci/pipeline.yml`, so check the
+first step before merging one.
 
-1. Vendor a `concourse-shared` ref that contains these fragments: bump
-   `ci/vendir.yml` and run `vendir sync` (or merge the propagated
-   `bump-shared-tasks` PR).
-2. In `ci/pipeline.yml`, add `site` to the fragment calls and add the site's
-   pool resource:
+1. Repositories with their own copy of `run_on_nix_host` delete it and use the
+   shared fragment in the same pull request as the re-vendor. If that lands
+   earlier, on a vendored ref without this default, pass `site="site1"`
+   explicitly; without it such a ref renders the shared GCP path.
+   Never merge a `bump-shared-tasks` PR on its own while such a copy exists:
+   with the new default, `docker_host_pool()` renders `docker-host-site1`, so a
+   local job that still puts `docker-host` no longer validates.
+   Pass any variable their copy exported on the host as `additional_params`,
+   except a `DOCKER_API_VERSION` pin below 1.44: the site hosts' Docker daemon
+   rejects such clients (blink-routing's `1.43` pin was dropped for this).
+2. Re-vendor as above. Set `workload_timeout_minutes` if a job needs more than
+   the default. A pipeline that already lists both `docker_host_pool()` and
+   `docker_host_pool(site="site1")` must drop one of them, or the two resources
+   get the same name. Example pipeline:
 
    ```yaml
    #@ load("vendor/pipeline-fragments.lib.yml", "docker_host_pool", "run_on_nix_host")
    jobs:
-   - #@ run_on_nix_host("integration-tests", "make test-in-ci", {"RAIN_API_KEY": data.values.rain_api_key}, site="site1")
+   - #@ run_on_nix_host("integration-tests", "make test-in-ci", {"RAIN_API_KEY": data.values.rain_api_key})
    resources:
-   - #@ docker_host_pool(site="site1")
+   - #@ docker_host_pool()
    ```
 
-   Repositories with their own copy of `run_on_nix_host` (stablesats-rs,
-   blink-fiat, blink-kyc, blink-routing) delete it and use the shared fragment.
-   Pass any variable their copy exported on the host as `additional_params`
-   (blink-routing exports `DOCKER_API_VERSION`; check that the site's Docker
-   daemon still accepts that API version before keeping it).
-   Set `workload_timeout_minutes` if a job needs more than the default.
-3. Render with `ytt -f ci` and compare against the live pipeline
-   (`fly get-pipeline`). Only the migrated jobs and the new resource should
-   change.
-4. Repipe, run each migrated job once, and confirm the host was released
+3. Render with the ytt command from the repository's `ci/repipe`, check the
+   result with `fly validate-pipeline`, and compare it against the live
+   pipeline (`fly get-pipeline`). If `ci/build/pipeline.yml` exists (committed,
+   or left by an earlier repipe) and you render to another path, add
+   `--file-mark 'build/pipeline.yml:exclude=true'`: otherwise ytt emits that
+   stale file first and `fly validate-pipeline` checks only it. Only the
+   migrated jobs should change, and the `docker-host` resource is replaced by
+   `docker-host-site1`.
+4. Check that every untagged Linux worker can reach the site hosts
+   (`fly -t <target> workers`; a worker that cannot fails the preflight and the
+   host is quarantined). Pause the Docker-host jobs and wait until none is
+   running, since the repipe removes the `docker-host` resource their release
+   step puts.
+5. Repipe, unpause the jobs, run each once, and confirm the host was released
    (`docker-hosts-<site>/unclaimed` in `concourse-locks`).
-5. When no job uses it, remove the `docker_host_pool()` call without `site`
-   from the pipeline.
 
-Rollback: revert the consumer pull request and repipe. Check for running
-builds and held claims first; a held site claim must be released through the
-procedure above, not by switching pools.
+Rollback. Pause the Docker-host jobs and wait until none is running, change
+the pipeline as below, render and validate it as in step 3 before merging,
+repipe, check the live pipeline (`fly get-pipeline`), then unpause. A held site claim must be released
+through the procedure above, not by switching pools.
+
+- Pass `site="gcp"` to the affected jobs and add `docker_host_pool(site="gcp")`.
+  When no job is left on the site, replace the site pool call
+  (`docker_host_pool()` or `docker_host_pool(site="site1")`) with it, because
+  an unused resource fails validation. `site="gcp"` needs a vendored ref with
+  this default. On an older ref, drop `site` from the jobs and the pool call
+  instead, and add `site="gcp"` in the PR that re-vendors this default
+  (including a `bump-shared-tasks` PR), or the jobs move back to the site.
+- Keep the vendored ref. Do not revert a `bump-shared-tasks` PR or a whole
+  consumer PR: that can revert other shared changes too, bring back pipeline
+  code the vendored ref no longer supports, or be undone by the next bump.
+- The shared GCP path runs the fragment's image and variables, not those of a
+  repository's former own copy of `run_on_nix_host` (image, caches, exported
+  variables). If a job needs that behaviour back, restore the copy in
+  `ci/pipeline.yml` together with the task script it runs (for example
+  `ci/tasks/run-on-nix-host.sh`, outside `ci/vendor`), and pair it with
+  `docker_host_pool(site="gcp")` (`docker_host_pool()` on an older ref).
+  `fly validate-pipeline` does not check task script paths.
+
+To move back to the site, pause the jobs the same way and make one change:
+drop `site="gcp"` from the jobs (or remove a restored copy and call the shared
+fragment), and replace `docker_host_pool(site="gcp")` with `docker_host_pool()`,
+or remove it if a site pool call is still listed. On an older ref, pass
+`site="site1"` to the jobs and the pool call instead. Then follow steps 3 to 5.
 
 ## Credentials
 
