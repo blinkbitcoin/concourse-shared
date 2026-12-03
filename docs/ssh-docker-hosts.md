@@ -121,7 +121,9 @@ The bump PR only re-vendors; it does not touch `ci/pipeline.yml`, so check the
 first step before merging one.
 
 1. Repositories with their own copy of `run_on_nix_host` delete it and use the
-   shared fragment in the same pull request as the re-vendor, or before it.
+   shared fragment in the same pull request as the re-vendor. If that lands
+   earlier, on a vendored ref without this default, pass `site="site1"`
+   explicitly; without it such a ref renders the shared GCP path.
    Never merge a `bump-shared-tasks` PR on its own while such a copy exists:
    with the new default, `docker_host_pool()` renders `docker-host-site1`, so a
    local job that still puts `docker-host` no longer validates.
@@ -153,27 +155,30 @@ first step before merging one.
    (`docker-hosts-<site>/unclaimed` in `concourse-locks`).
 
 Rollback. Pause the Docker-host jobs and wait until none is running, change
-the pipeline as below, repipe, check the live pipeline (`fly get-pipeline`),
-then unpause. A held site claim must be released through the procedure above,
-not by switching pools.
+`ci/pipeline.yml` as below, render with `ytt -f ci` and run
+`fly validate-pipeline` before merging, repipe, check the live pipeline
+(`fly get-pipeline`), then unpause. A held site claim must be released
+through the procedure above, not by switching pools.
 
-- Pipelines that call the shared fragments: pass `site="gcp"` to the affected
-  jobs and add `docker_host_pool(site="gcp")`; replace `docker_host_pool()`
-  with it when no job is left on the site, because an unused resource fails
-  validation. This only changes `ci/pipeline.yml` and needs a vendored ref
-  with this default. Do not revert a `bump-shared-tasks` PR to roll back: that
-  also reverts every other shared change in it, and the next bump re-applies
-  the default.
-- Repositories that replaced their own copy of `run_on_nix_host`: the shared
-  GCP path does not reproduce such a copy (image, caches, exported variables),
-  so revert the consumer pull request. If the vendored ref already has this
-  default, change the restored `docker_host_pool()` to
-  `docker_host_pool(site="gcp")` in the same revert; the restored local job
-  puts `docker-host`.
+- Pass `site="gcp"` to the affected jobs and add `docker_host_pool(site="gcp")`.
+  When no job is left on the site, replace the site pool call
+  (`docker_host_pool()` or `docker_host_pool(site="site1")`) with it, because
+  an unused resource fails validation. `site="gcp"` needs a vendored ref with
+  this default; on an older ref, drop `site` from the jobs and the pool call
+  instead.
+- Keep the vendored ref. Do not revert a `bump-shared-tasks` PR or a whole
+  consumer PR: that can revert other shared changes too, bring back pipeline
+  code the vendored ref no longer supports, or be undone by the next bump.
+- The shared GCP path runs the fragment's image and variables, not those of a
+  repository's former own copy of `run_on_nix_host` (image, caches, exported
+  variables). If a job needs that behaviour back, restore the copy in
+  `ci/pipeline.yml` only and pair it with `docker_host_pool(site="gcp")`
+  (`docker_host_pool()` on an older ref).
 
-To move back to the site later, do it in one change: drop `site="gcp"` from the
-jobs and replace `docker_host_pool(site="gcp")` with `docker_host_pool()` (or
-remove it if `docker_host_pool()` is still listed).
+To move back to the site, pause the jobs the same way and make one change:
+drop `site="gcp"` from the jobs (or remove a restored copy and call the shared
+fragment), and replace `docker_host_pool(site="gcp")` with `docker_host_pool()`,
+or remove it if a site pool call is still listed. Then follow steps 3 to 5.
 
 ## Credentials
 
