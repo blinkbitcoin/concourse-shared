@@ -33,3 +33,4 @@ src_repos:
   symphony: ["rust", "docker", "chart"]
   blink-admin-panel-private: ["nodejs", "docker", "chart"]
   blink-terminal: ["nodejs", "docker", "chart"]
+  blink-routing: ["nodejs", "docker", "chart"]
