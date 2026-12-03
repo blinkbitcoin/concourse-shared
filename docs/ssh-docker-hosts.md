@@ -145,8 +145,8 @@ first step before merging one.
 
 3. Render with the ytt command from the repository's `ci/repipe`, check the
    result with `fly validate-pipeline`, and compare it against the live
-   pipeline (`fly get-pipeline`). If `ci/build/pipeline.yml` is committed and
-   you render to another path, add
+   pipeline (`fly get-pipeline`). If `ci/build/pipeline.yml` exists (committed,
+   or left by an earlier repipe) and you render to another path, add
    `--file-mark 'build/pipeline.yml:exclude=true'`: otherwise ytt emits that
    stale file first and `fly validate-pipeline` checks only it. Only the
    migrated jobs should change, and the `docker-host` resource is replaced by
