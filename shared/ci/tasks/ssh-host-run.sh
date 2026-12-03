@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one claimed workload on a pinned, private site SSH Docker host.
-# Used by the run_on_nix_host and test_on_docker_host fragments when a site is given.
+# Used by the run_on_nix_host and test_on_docker_host fragments unless site="gcp".
 set +x
 set -euo pipefail
 umask 077

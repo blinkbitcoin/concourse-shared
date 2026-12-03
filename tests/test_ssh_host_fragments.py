@@ -73,9 +73,13 @@ class Fragments(unittest.TestCase):
     def test_invalid_site_fails_render(self):
         for value in ['"GCP"', '"site"', '"site01"', '"site1/x"', '"Site1"', "1", '""', "None"]:
             with self.subTest(value=value):
-                for call in ['run_on_nix_host("other-site", "make other", site="site2")',
-                             'docker_host_pool(site="site2")']:
-                    result = self.render(CONSUMER.replace(call, call.replace('"site2"', value)))
+                for call, invalid in [
+                        ('run_on_nix_host("other-site", "make other", site="site2")',
+                         'run_on_nix_host("other-site", "make other", site=%s)'),
+                        ('docker_host_pool(site="site2")', 'docker_host_pool(site=%s)'),
+                        ('test_on_docker_host("compose-tests")', 'test_on_docker_host("compose-tests", site=%s)')]:
+                    self.assertEqual(CONSUMER.count(call), 1, call)
+                    result = self.render(CONSUMER.replace(call, invalid % value))
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('site must be "gcp" or look like site1', result.stderr)
 
