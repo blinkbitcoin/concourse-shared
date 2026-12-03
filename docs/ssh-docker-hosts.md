@@ -123,16 +123,15 @@ first step before merging one.
 1. Repositories with their own copy of `run_on_nix_host` delete it and use the
    shared fragment in the same pull request as the re-vendor, or before it.
    Never merge a `bump-shared-tasks` PR on its own while such a copy exists:
-   with the new default `docker_host_pool()` renders `docker-host-site1`, so a
+   with the new default, `docker_host_pool()` renders `docker-host-site1`, so a
    local job that still puts `docker-host` no longer validates.
    Pass any variable their copy exported on the host as `additional_params`,
    except a `DOCKER_API_VERSION` pin below 1.44: the site hosts' Docker daemon
    rejects such clients (blink-routing's `1.43` pin was dropped for this).
-   Set `workload_timeout_minutes` if a job needs more than the default.
-   A pipeline that already lists both `docker_host_pool()` and
-   `docker_host_pool(site="site1")` must drop one of them, or the two
-   resources get the same name.
-2. Re-vendor as above. Example pipeline:
+2. Re-vendor as above. Set `workload_timeout_minutes` if a job needs more than
+   the default. A pipeline that already lists both `docker_host_pool()` and
+   `docker_host_pool(site="site1")` must drop one of them, or the two resources
+   get the same name. Example pipeline:
 
    ```yaml
    #@ load("vendor/pipeline-fragments.lib.yml", "docker_host_pool", "run_on_nix_host")
@@ -145,15 +144,18 @@ first step before merging one.
 3. Render with `ytt -f ci` and compare against the live pipeline
    (`fly get-pipeline`). Only the migrated jobs should change, and the
    `docker-host` resource is replaced by `docker-host-site1`.
-4. Before the repipe, check that every untagged Linux worker can reach the
-   site hosts (`fly -t <target> workers`; a worker that cannot fails the
-   preflight and the host is quarantined) and that no Docker-host build of the
-   pipeline is running, since the repipe removes the `docker-host` resource
-   its release step puts.
-5. Repipe, run each migrated job once, and confirm the host was released
+4. Check that every untagged Linux worker can reach the site hosts
+   (`fly -t <target> workers`; a worker that cannot fails the preflight and the
+   host is quarantined). Pause the Docker-host jobs and wait until none is
+   running, since the repipe removes the `docker-host` resource their release
+   step puts.
+5. Repipe, unpause the jobs, run each once, and confirm the host was released
    (`docker-hosts-<site>/unclaimed` in `concourse-locks`).
 
-Rollback:
+Rollback. Pause the Docker-host jobs and wait until none is running, change
+the pipeline as below, repipe, check the live pipeline (`fly get-pipeline`),
+then unpause. A held site claim must be released through the procedure above,
+not by switching pools.
 
 - Pipelines that call the shared fragments: pass `site="gcp"` to the affected
   jobs and add `docker_host_pool(site="gcp")`; replace `docker_host_pool()`
@@ -164,16 +166,14 @@ Rollback:
   the default.
 - Repositories that replaced their own copy of `run_on_nix_host`: the shared
   GCP path does not reproduce such a copy (image, caches, exported variables),
-  so revert the consumer pull request. Pause the Docker-host jobs and wait
-  until none is running, merge the revert, repipe, check that the live
-  pipeline no longer has `docker-host-<site>`, then unpause.
+  so revert the consumer pull request. If the vendored ref already has this
+  default, change the restored `docker_host_pool()` to
+  `docker_host_pool(site="gcp")` in the same revert; the restored local job
+  puts `docker-host`.
 
-Once the jobs are back on the site, remove the `docker_host_pool(site="gcp")`
-call.
-
-Either way, repipe afterwards. Check for running builds and held claims first;
-a held site claim must be released through the procedure above, not by
-switching pools.
+To move back to the site later, do it in one change: drop `site="gcp"` from the
+jobs and replace `docker_host_pool(site="gcp")` with `docker_host_pool()` (or
+remove it if `docker_host_pool()` is still listed).
 
 ## Credentials
 
