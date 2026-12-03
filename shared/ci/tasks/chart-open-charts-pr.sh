@@ -15,14 +15,17 @@ git checkout ${BRANCH}
 old_digest=$(yq e '.image.digest' "./charts/${CHARTS_SUBDIR}/values.yaml")
 old_ref=$(grep "digest: \"${old_digest}\"" "./charts/${CHARTS_SUBDIR}/values.yaml" \
   | sed -n 's/.*commit_ref=\([^;]*\);.*/\1/p' | tr -d ' \n')
+if [[ -z "${old_ref}" ]]; then
+  old_ref=$(yq e '.image.git_ref' "./charts/${CHARTS_SUBDIR}/values.yaml")
+fi
 
 cat <<EOF >> ../body.md
 # Bump ${CHARTS_SUBDIR} image
 
 The ${CHARTS_SUBDIR} image will be bumped to digest:
-```
+\`\`\`
 ${digest}
-```
+\`\`\`
 
 Code diff contained in this image:
 
