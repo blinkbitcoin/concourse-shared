@@ -9,6 +9,28 @@
 #@  return "gcr.io/galoy-org"
 #@ end
 
+#@ def _assert_image_registry_allowed(publicRepo):
+#@   if type(publicRepo) != "bool":
+#@     assert.fail("publicRepo must be a boolean")
+#@   end
+#@   is_private_charts = hasattr(data.values, "git_charts_uri") and "private-charts" in str(data.values.git_charts_uri)
+#@   is_private_repo = False
+#@   if hasattr(data.values, "private_repo"):
+#@     if type(data.values.private_repo) != "bool":
+#@       assert.fail("private_repo must be a boolean")
+#@     end
+#@     is_private_repo = data.values.private_repo
+#@   end
+#@   if publicRepo and (is_private_charts or is_private_repo):
+#@     assert.fail("private repository cannot publish to public registry " + public_docker_registry() + "; pass publicRepo=False")
+#@   end
+#@ end
+
+#@ def _image_repository(publicRepo):
+#@   _assert_image_registry_allowed(publicRepo)
+#@   return (public_docker_registry() if publicRepo else private_docker_registry()) + "/" + data.values.gh_repository
+#@ end
+
 #@ def nodejs_concourse_image():
 #@   return public_docker_registry() + "/nodejs-concourse"
 #@ end
@@ -490,7 +512,7 @@ source:
   tag: edge
   username: #@ data.values.docker_registry_user
   password: #@ data.values.docker_registry_password
-  repository: #@ public_docker_registry() + "/" + data.values.gh_repository if publicRepo else private_docker_registry() + "/" + data.values.gh_repository
+  repository: #@ _image_repository(publicRepo)
 #@ end
 
 #@ def nodejs_deps_resource(webhook = False, pckgMgr = "yarn"):
@@ -566,7 +588,17 @@ type: registry-image
 source:
   username: #@ data.values.docker_registry_user
   password: #@ data.values.docker_registry_password
-  repository: #@ public_docker_registry() + "/" + data.values.gh_repository if publicRepo else private_docker_registry() + "/" + data.values.gh_repository
+  repository: #@ _image_repository(publicRepo)
+#@ end
+
+#@ def latest_image_resource(publicRepo = False):
+name: latest-image
+type: registry-image
+source:
+  tag: latest
+  username: #@ data.values.docker_registry_user
+  password: #@ data.values.docker_registry_password
+  repository: #@ _image_repository(publicRepo)
 #@ end
 
 #@ def gh_release_resource():
