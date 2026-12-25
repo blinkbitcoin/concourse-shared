@@ -84,7 +84,27 @@ RUN wget https://github.com/mike-engel/jwt-cli/releases/download/4.0.0/jwt-linux
   && tar -xzf jwt-linux.tar.gz \
   && mv jwt /usr/local/bin/jwt
 
-RUN wget -O- https://carvel.dev/install.sh | bash
+RUN set -eu; work=$(mktemp -d); \
+  trap 'rm -rf "$work"' EXIT; \
+  install_tool() { \
+      name=$1 repo=$2 version=$3 digest=$4; \
+      target=/usr/local/bin/$name; \
+      curl -o "$work/$name" -fsSL --proto '=https' --retry 3 --max-time 180 "https://github.com/carvel-dev/$repo/releases/download/v$version/$name-linux-amd64"; \
+      printf '%s  %s\n' "$digest" "$work/$name" | sha256sum --check -; \
+      install -m 0755 "$work/$name" "$target"; \
+      actual=$("$target" version); \
+      expected="$name version $version"; \
+      if [ "$name" = kwt ]; then expected="Client Version: $version"; fi; \
+      printf '%s\n' "$actual"; \
+      test "$actual" = "$expected"; \
+  }; \
+  install_tool ytt ytt 0.56.0 b6dd3ed8774c98e17f0e6d5d50486ab796b455d4068cc2dde761e78694303300; \
+  install_tool imgpkg imgpkg 0.49.2 1fbc3429cffadd8f8ee0fda85434890778100f69544cfa40152ccde35ed16a0e; \
+  install_tool kbld kbld 0.50.0 5f3eae9bb1e15f745d9e5a1a3b422bcc3aff265f0b178392c2de617a5bbc02ea; \
+  install_tool kapp kapp 0.66.3 b115e720875b6cb660922bfc7b5f29cc63a70e2847b457d0c8c7dc435130d1eb; \
+  install_tool kwt kwt 0.0.8 1022483a8b59fe238e782a9138f1fee6ca61ecf7ccd1e5f0d98e95c56df94d87; \
+  install_tool vendir vendir 0.47.0 9d1099f48f04882a716934178bb9ba8f2373c96b0bea536540106757bc4081e3; \
+  install_tool kctrl kapp-controller 0.61.2 cd04c0bb61e227dca7689640d7b2462b78967fd293d421d750a6581a4d081684;
 
 ENV CLOUDSDK_CORE_DISABLE_PROMPTS 1
 ENV CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE /etc/ssl/certs/ca-certificates.crt
