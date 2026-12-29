@@ -52,7 +52,7 @@ class ImageRegistryPrivacyTests(unittest.TestCase):
                 self.assertEqual(rendered["resources"][0]["source"]["repository"], expected_repo)
 
     def test_private_charts_consumer_rejects_public_registry(self):
-        extra = "git_charts_uri: git@github.com:blinkbitcoin/private-charts.git\n"
+        extra = "git_charts_uri: git@github.com:example/private-charts.git\n"
         for expr in [
             "edge_image_resource()",
             "edge_image_resource(publicRepo=True)",
@@ -65,8 +65,13 @@ class ImageRegistryPrivacyTests(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0, f"{expr} must fail closed")
                 self.assertIn("private repository cannot publish to public registry", res.stderr)
 
+    def test_mixed_case_private_charts_rejects_public_registry(self):
+        res = self.render("edge_image_resource()", "git_charts_uri: https://github.com/example/Private-Charts.git\n")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("private repository cannot publish to public registry", res.stderr)
+
     def test_private_charts_consumer_allows_private_registry(self):
-        extra = "git_charts_uri: git@github.com:blinkbitcoin/private-charts.git\n"
+        extra = "git_charts_uri: git@github.com:example/private-charts.git\n"
         for expr in [
             "edge_image_resource(publicRepo=False)",
             "versioned_image_resource(publicRepo=False)",

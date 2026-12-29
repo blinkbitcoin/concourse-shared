@@ -13,7 +13,7 @@
 #@   if type(publicRepo) != "bool":
 #@     assert.fail("publicRepo must be a boolean")
 #@   end
-#@   is_private_charts = hasattr(data.values, "git_charts_uri") and "private-charts" in str(data.values.git_charts_uri)
+#@   is_private_charts = hasattr(data.values, "git_charts_uri") and "private-charts" in str(data.values.git_charts_uri).lower()
 #@   is_private_repo = False
 #@   if hasattr(data.values, "private_repo"):
 #@     if type(data.values.private_repo) != "bool":
