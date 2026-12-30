@@ -1,4 +1,4 @@
-name: Published candidate qualification
+name: Candidate qualification
 'on':
   schedule:
     - cron: '43 7 * * 1'
@@ -33,61 +33,118 @@ jobs:
           path: .coverage
           include-hidden-files: true
   candidate:
+    if: github.event_name == 'pull_request'
     needs: contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
+    timeout-minutes: 120
+    strategy: &profiles
       fail-fast: false
       matrix:
         include:
           - profile: node
+            directory: nodejs-concourse
             repository: nodejs-concourse
             digest: sha256:59c7e62d4354a10c0304f6c38eaa2888077f5a4db58246af6debe2d00aac0a01
             verifier: --node
           - profile: rust
+            directory: rust-concourse
             repository: rust-concourse
             digest: sha256:246625941d82e091e9ae6fab0a8ce6d128f9c76df236691b20bee17d60d4beef
             verifier: --rustup
           - profile: release
+            directory: release
             repository: release-pipeline
             digest: sha256:64493f660b2a300534b46b060f2cb5a187dc3692106fee1922a7df98958de53f
             verifier: ''
           - profile: wincross
+            directory: wincross
             repository: wincross-rust
             digest: sha256:082a75d6e7bf035df05c46b7803e232b1a4d9072368dbdfb7c224bbb2c68dbc3
             verifier: --rustup
+    env:
+      SOURCE: ddab16d81fea91ca7cacad30fd7bff1d31e34707
+      IMAGE: local/${{ matrix.directory }}:ci
+      PROFILE: ${{ matrix.profile }}
+      VERIFIER: ${{ matrix.verifier }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: blinkbitcoin/concourse-shared
+          ref: ${{ env.SOURCE }}
+          path: image-source
+          persist-credentials: false
+      - name: Build the candidate from its pinned source
+        run: |
+          mkdir receipts
+          git -C image-source rev-parse HEAD > receipts/source.txt
+          docker build --platform linux/amd64 --iidfile receipts/image-id.txt \
+            -f image-source/images/${{ matrix.directory }}/Dockerfile -t "$IMAGE" image-source
+      - &trust
+        name: Recheck the artifact's own trust gates
+        run: |
+          set -o pipefail
+          args=()
+          if [ -n "$VERIFIER" ]; then args+=("$VERIFIER"); fi
+          docker run --rm --pull=never --platform linux/amd64 --entrypoint /usr/bin/python3 \
+            "$IMAGE" /usr/local/lib/ci-trust/verify.py verify "${args[@]}" \
+            2>&1 | tee receipts/artifact-trust.log
+      - &clients
+        name: Qualify installed clients without credentials
+        run: |
+          set -o pipefail
+          python3 qualification/chains.py > receipts/host-arguments.txt
+          mapfile -t pinned_hosts < receipts/host-arguments.txt
+          docker run --rm --pull=never --platform linux/amd64 "${pinned_hosts[@]}" --entrypoint python3 \
+            -v "$PWD/images/trust:/source/images/trust:ro" \
+            -v "$PWD/qualification:/source/qualification:ro" "$IMAGE" \
+            /source/qualification/clients.py qualify "$PROFILE" \
+            2>&1 | tee receipts/installed-clients.jsonl
+      - &receipts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-${{ matrix.profile }}-receipts
+          path: receipts/
+  published:
+    if: github.repository == 'blinkbitcoin/concourse-shared' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: contracts
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: *profiles
     env:
       IMAGE: us.gcr.io/galoy-org/${{ matrix.repository }}@${{ matrix.digest }}
       PROFILE: ${{ matrix.profile }}
       VERIFIER: ${{ matrix.verifier }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: identity
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.QUALIFICATION_WIF_PROVIDER }}
+          service_account: ${{ vars.QUALIFICATION_READER }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
       - name: Resolve the exact published artifact
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
         run: |
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin us.gcr.io
           mkdir receipts
           docker pull --platform linux/amd64 "$IMAGE"
           docker image inspect "$IMAGE" --format '{{json .RepoDigests}}' > receipts/resolved-digests.json
           python3 -c 'import json,os; assert os.environ["IMAGE"] in json.load(open("receipts/resolved-digests.json"))'
-      - name: Recheck the artifact's own trust gates
-        run: |
-          set -o pipefail
-          args=()
-          if [ -n "$VERIFIER" ]; then args+=("$VERIFIER"); fi
-          docker run --rm --platform linux/amd64 --entrypoint /usr/bin/python3 \
-            "$IMAGE" /usr/local/lib/ci-trust/verify.py verify "${args[@]}" \
-            2>&1 | tee receipts/artifact-trust.log
-      - name: Qualify installed clients without credentials
-        run: |
-          set -o pipefail
-          python3 qualification/chains.py > receipts/host-arguments.txt
-          mapfile -t pinned_hosts < receipts/host-arguments.txt
-          docker run --rm --platform linux/amd64 "${pinned_hosts[@]}" --entrypoint python3 \
-            -v "$PWD/images/trust:/source/images/trust:ro" \
-            -v "$PWD/qualification:/source/qualification:ro" "$IMAGE" \
-            /source/qualification/clients.py qualify "$PROFILE" \
-            2>&1 | tee receipts/installed-clients.jsonl
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: candidate-${{ matrix.profile }}-receipts
-          path: receipts/
+      - *trust
+      - *clients
+      - *receipts

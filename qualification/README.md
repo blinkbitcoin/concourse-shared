@@ -5,11 +5,18 @@ Acceptance prerequisite: https://github.com/blinkbitcoin/blink-wip/issues/1699
 
 ## Plan and rationale
 
-Pull each already-published candidate by digest on a separate Linux CI runner,
+Scheduled and manual runs on `main` pull each already-published candidate by digest on a separate Linux CI runner,
 record its resolved repository digest, and rerun the artifact's own system and
 Node/rustup trust gates. Test installed clients without credentials before
-changing consumers. The workflow never rebuilds these images, pushes registry
-tags, deploys a service, or uses a production Docker socket.
+changing consumers. These runs require `QUALIFICATION_WIF_PROVIDER` and
+`QUALIFICATION_READER` repository variables. Configure federation for read-only
+pulls, restricted at the provider to this repository ID, this workflow on
+`refs/heads/main`, and schedule or workflow_dispatch events only.
+
+Pull requests instead build each profile from the source revision in the table
+and record the local image ID. They run the same trust and client checks, but
+rebuilds cannot establish published digest identity. Neither path pushes tags
+or deploys a service.
 
 The matrix is the source of the selected digests. This provenance table is
 checked against the parsed matrix; every replacement needs new receipts.
@@ -101,8 +108,8 @@ tooling checks, not substitutes for actual consuming-repository test suites.
 `node-consumer-canary.yml` additionally checks out the public `blink-client`
 consumer at `393276b690b8f809f068cfb3e3f2afc54ff91e76`, without persisted GitHub
 credentials, and runs its dependency installation, Jest tests and tsup build in
-the exact Node candidate. This exercises the consumer commands without its
-release/publish steps. It records the checked-out commit and resolved image;
+a local build of the same pinned Node source. This exercises the consumer commands without its
+release/publish steps. It records the checked-out commit and local image ID;
 the live Concourse pipeline still requires its own adoption and readback.
 
 The `pip` client runs the installed interpreter's real `pip download` command,
@@ -116,10 +123,10 @@ never qualifies. The separate `certifi` client exercises the standalone bundle. 
 [pip's certificate-store documentation](https://pip.pypa.io/en/stable/topics/https-certificates/).
 
 Both workflows rerun when the candidate matrix changes. A contract assertion
-requires their Node image digests to agree. Trust-source changes also trigger
+requires their Node source revisions to agree. Trust-source changes also trigger
 the matrix because the probe imports the published host/chain inputs.
 
-CI retains resolved digests, peer mappings, artifact trust output and installed-client JSON
+CI retains image identities, peer mappings, artifact trust output and installed-client JSON
 receipts even on failure. A failed check holds adoption; it never promotes an
 alias or retries a production operation.
 
@@ -135,7 +142,7 @@ chain, or one that will not remain valid for the next 60 days. Per-attempt
 before/after checks remain mandatory; later chain drift aborts with the failing
 client and complete probe. Setup errors produce a `qualification-inputs` receipt.
 An 18-minute monotonic qualification deadline bounds every subprocess timeout
-and emits `qualification-deadline` before the 30-minute job budget; the normal
+and emits `qualification-deadline` before the published job’s 30-minute budget; the normal
 60-second subprocess cap remains in effect. Failed qualification still runs the
 bounded smoke check. These receipts report failure, never a successful probe.
 
