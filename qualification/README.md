@@ -93,9 +93,12 @@ with `--git-base-url`; the healthy control reads the existing upstream v1.6.0
 release. A successful index operation records `healthy_operation_succeeded:
 true`. The direct GitHub API `403 API rate limit exceeded` diagnostic for that release URL also
 establishes `healthy_tls: true`, but records `healthy_operation_succeeded: false`;
-it is not release-read success. Cached `not making remote request` quota errors
-are inconclusive and fail: they do not prove that this attempt performed TLS.
-Other 403 responses and unrelated endpoints fail.
+it is not release-read success. A cached `not making remote request` error
+cannot prove TLS. Only the exact cached anonymous quota diagnostic triggers
+one fresh `cr` process with a dummy token. That probe must receive a live
+`401 Bad credentials []` for the same release URL. It proves TLS only, not
+authentication or release-read success. Other 403 responses and unrelated
+endpoints fail.
 This permits shared unauthenticated runner quota exhaustion without weakening
 negative certificate tests. Neither `--push` nor `--pr` is set, so it creates no remote release,
 commit or pull request. The local fixture ref is discarded with the temporary

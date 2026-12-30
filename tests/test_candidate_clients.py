@@ -126,6 +126,44 @@ class CandidateClientsTests(unittest.TestCase):
         for suffix in [" unexpectedly", " until nonsense", " [rate reset in nonsense]"]:
             self.assertFalse(CLIENTS.accepted(1, quota + suffix, auth_control="cr"))
 
+    def test_chart_cached_quota_requires_a_fresh_live_control(self):
+        prefix = "Error: GET https://api.github.com/repos/helm/chart-releaser/releases/tags/v1.6.0: "
+        cached = prefix + ("403 API rate limit of 60 still exceeded until 2026-12-30 07:59:27 +0000 UTC, "
+                           "not making remote request. [rate reset in 38m31s]")
+        denied = prefix + "401 Bad credentials []"
+        self.assertFalse(CLIENTS.accepted(1, denied, auth_control="cr"))
+        for first, retry, passed in [
+                (cached, denied, True), (cached, cached, False),
+                (cached, denied + "\nTLS certificate has expired", False),
+                (cached, denied.replace("api.github.com", "unrelated.test"), False),
+                (cached + "\nconnection refused", None, False),
+                (cached.replace("v1.6.0", "other"), None, False),
+                (cached + " unexpectedly", None, False)]:
+            calls = []
+
+            def execute(args, env, cwd, **kwargs):
+                if args[0] == "bad":
+                    return 1, CLIENTS.ISSUER_ERRORS[0]
+                if args[0] == "healthy":
+                    calls.append(args)
+                    return 1, first if len(calls) == 1 else retry
+                return 0, "version"
+
+            with self.subTest(first=first, retry=retry), \
+                 patch.object(CLIENTS, "prepare_chart_probe", return_value=True), \
+                 patch.object(CLIENTS, "commands", return_value={"cr": (lambda host: ["bad"], ["healthy"])}), \
+                 patch.object(CLIENTS, "execute", side_effect=execute), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(CLIENTS.qualify("release", Path("/tmp")), passed)
+                expected = [["healthy"]]
+                if retry is not None:
+                    expected.append(["healthy", "--token", CLIENTS.DUMMY_TOKEN])
+                self.assertEqual(calls, expected)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["healthy_tls"], passed)
+                self.assertEqual(result["healthy_diagnostic"], retry or first)
+                self.assertFalse(result["healthy_operation_succeeded"])
+                self.assertFalse(result["healthy_authenticated"])
+
     def test_chart_rate_limit_receipt_does_not_claim_release_read(self):
         def execute(args, env, cwd, **kwargs):
             if args[0] == "bad":
