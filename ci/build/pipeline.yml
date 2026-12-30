@@ -1154,6 +1154,8 @@ jobs:
       image_resource:
         type: registry-image
         source:
+          username: ((docker-creds.username))
+          password: ((docker-creds.password))
           repository: us.gcr.io/galoy-org/galoy-dev
       inputs:
       - name: pipeline-tasks

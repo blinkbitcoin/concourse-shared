@@ -20,6 +20,26 @@ class PipelineTests(unittest.TestCase):
         self.assertIsInstance(pipeline, dict)
         self.assertIn("jobs", pipeline)
 
+    def test_registry_images_use_docker_credentials(self):
+        def sources(node):
+            if isinstance(node, dict):
+                if node.get("type") == "registry-image":
+                    yield node["source"]
+                for value in node.values():
+                    yield from sources(value)
+            elif isinstance(node, list):
+                for item in node:
+                    yield from sources(item)
+
+        pipeline = json.loads(self.render("-o", "json"))
+        images = [source for source in sources(pipeline)
+                  if source["repository"].startswith("us.gcr.io/galoy-org/")]
+        self.assertIn("us.gcr.io/galoy-org/galoy-dev", [s["repository"] for s in images])
+        for source in images:
+            with self.subTest(repository=source["repository"]):
+                self.assertEqual(source.get("username"), "((docker-creds.username))")
+                self.assertEqual(source.get("password"), "((docker-creds.password))")
+
     def test_consumer_automation_requires_explicit_opt_in(self):
         for enabled in (False, True):
             pipeline = json.loads(self.render("--data-value-yaml", f"enable_shared_file_updates={str(enabled).lower()}", "-o", "json"))
