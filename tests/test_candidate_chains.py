@@ -166,9 +166,37 @@ class ChainBindingTests(unittest.TestCase):
             self.assertEqual((row["repository"], row["verifier"]), expected[row["profile"]])
             self.assertRegex(row["digest"], r"^sha256:[0-9a-f]{64}$")
             self.assertIn(f'| {row["profile"]} | {row["repository"]} | {row["digest"]} |', docs)
-        node = next(r for r in rows if r["profile"] == "node")
-        self.assertEqual(canary["jobs"]["blink-client"]["env"]["IMAGE"],
-                         "us.gcr.io/galoy-org/nodejs-concourse@" + node["digest"])
+        local = matrix["jobs"]["candidate"]
+        published = matrix["jobs"]["published"]
+        self.assertEqual(published["env"]["IMAGE"], "us.gcr.io/galoy-org/${{ matrix.repository }}@${{ matrix.digest }}")
+        self.assertEqual(local["strategy"], published["strategy"])
+        self.assertIn("github.event_name == 'pull_request'", local["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", published["if"])
+        self.assertIn("github.event_name == 'schedule'", published["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", published["if"])
+        self.assertEqual(published["permissions"]["id-token"], "write")
+        self.assertEqual(local["steps"][-3:], published["steps"][-3:])
+        consumer = canary["jobs"]["blink-client"]
+        self.assertEqual(consumer["env"]["IMAGE"], "local/nodejs-concourse:ci")
+        self.assertEqual(local["env"]["SOURCE"], consumer["env"]["SOURCE"])
+        self.assertIn(local["env"]["SOURCE"], docs)
+        cargo = yaml.safe_load((root / ".github/workflows/cargo-audit-test.yml").read_text())
+        runtime = cargo["jobs"]["cargo-audit"]
+        harness = [step["with"]["ref"] for step in runtime["steps"]
+                   if step.get("with", {}).get("path") == "qualification-source"]
+        self.assertEqual(harness, ["d1db4db13ae2c187d987becc0da6875e770de865"])
+        for job in (local, published, runtime):
+            self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(runtime["env"]["SOURCE"], local["env"]["SOURCE"])
+        self.assertIn("qualification-source/qualification:/source/qualification:ro", str(runtime))
+        self.assertIn("image-source/images/rust-concourse/Dockerfile", str(runtime))
+        for workflow, job in [(matrix, local), (canary, consumer), (cargo, runtime)]:
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            self.assertNotIn("permissions", job)
+            self.assertNotIn("us.gcr.io", str(job))
+            self.assertNotIn("docker pull", str(job))
+            self.assertIn("docker build", str(job))
+            self.assertIn("--pull=never", str(job))
         self.assertIn("images/trust/**", matrix["on"]["pull_request"]["paths"])
         self.assertIn("tests/fixtures/candidate-*", matrix["on"]["pull_request"]["paths"])
         self.assertIn(".github/workflows/node-consumer-canary.yml", matrix["on"]["pull_request"]["paths"])

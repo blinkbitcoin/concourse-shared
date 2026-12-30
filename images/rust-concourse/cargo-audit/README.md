@@ -47,7 +47,8 @@ regenerate the whole dependency graph. Any required delta change needs explicit
 review of `lock-delta.json`; rerun the Linux build and TLS qualification.
 
 The regression workflow builds the actual Linux binary and mounts it into the
-previously published Rust runtime. It uses the unchanged, commit-pinned PR #42
+Rust runtime rebuilt locally from the pinned candidate source, not a pulled
+published digest. It uses the unchanged, independently pinned PR #42
 harness: every affected endpoint must yield an explicit certificate error with
 matching chains before and after the probe, and the healthy Git fetch must pass.
 This is build/runtime regression evidence, not publication or consumer adoption.

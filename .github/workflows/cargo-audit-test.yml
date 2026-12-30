@@ -10,10 +10,12 @@ permissions:
   contents: read
 jobs:
   cargo-audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The pinned 386 gh client gets ENOSYS opening sockets on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
-      IMAGE: us.gcr.io/galoy-org/rust-concourse@sha256:e4b78a672d0d4521a370d675b55215874148cecee311d154279ed0d35bf11e8b
+      SOURCE: ddab16d81fea91ca7cacad30fd7bff1d31e34707
+      IMAGE: local/rust-concourse:baseline
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,17 +36,23 @@ jobs:
           trap 'docker rm "$container"' EXIT
           docker cp "$container:/out/bin/cargo-audit" receipts/cargo-audit
           sha256sum receipts/cargo-audit images/rust-concourse/cargo-audit/Cargo.lock > receipts/build-sha256.txt
-      - name: Resolve the existing Rust runtime
+      - uses: actions/checkout@v4
+        with:
+          repository: blinkbitcoin/concourse-shared
+          ref: ${{ env.SOURCE }}
+          path: image-source
+          persist-credentials: false
+      - name: Build the baseline runtime from the pinned candidate source
         run: |
-          docker pull --platform linux/amd64 "$IMAGE"
-          docker image inspect "$IMAGE" --format '{{json .RepoDigests}}' > receipts/resolved-digests.json
-          python3 -c 'import json,os; assert os.environ["IMAGE"] in json.load(open("receipts/resolved-digests.json"))'
+          git -C image-source rev-parse HEAD > receipts/runtime-source.txt
+          docker build --platform linux/amd64 --iidfile receipts/runtime-id.txt \
+            -f image-source/images/rust-concourse/Dockerfile -t "$IMAGE" image-source
       - name: Require explicit TLS rejection and healthy Git fetch
         run: |
           set -o pipefail
           python3 qualification-source/qualification/chains.py > receipts/host-arguments.txt
           mapfile -t pinned_hosts < receipts/host-arguments.txt
-          docker run --rm --platform linux/amd64 "${pinned_hosts[@]}" --entrypoint python3 \
+          docker run --rm --pull=never --platform linux/amd64 "${pinned_hosts[@]}" --entrypoint python3 \
             -v "$PWD/qualification-source/images/trust:/source/images/trust:ro" \
             -v "$PWD/qualification-source/qualification:/source/qualification:ro" \
             -v "$PWD/receipts/cargo-audit:/usr/local/cargo/bin/cargo-audit:ro" "$IMAGE" \

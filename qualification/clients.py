@@ -74,6 +74,20 @@ def execute(args, env, cwd, *, stderr_only=False, timeout=COMMAND_TIMEOUT):
     return result.returncode, result.stderr if stderr_only else result.stdout + result.stderr
 
 
+def chart_api_error(output):
+    # cr also prints progress and Cobra usage. Require one complete API
+    # error, and reject any additional failure instead of matching one line
+    # inside a mixed diagnostic (including errors appended on that line).
+    errors = [line.strip() for line in output.splitlines() if re.search(
+        r"\b(?:errors?|failed|failure|fatal|panic|exception|traceback|timeout|"
+        r"TLS|SSL|certificate|DNS|connection)\b|timed out|no such host|HTTP(?:/[0-9.]+)? [45][0-9]{2}",
+        line, re.I)]
+    prefix = "Error: GET https://api.github.com/repos/helm/chart-releaser/releases/tags/v1.6.0: "
+    if len(errors) == 1 and errors[0].startswith(prefix):
+        return errors[0][len(prefix):]
+    return ""
+
+
 def accepted(code, output, *, negative=False, auth_control=None):
     if code is None:
         return False
@@ -102,17 +116,8 @@ def accepted(code, output, *, negative=False, auth_control=None):
             "Error: failed listing installations: unexpected status code: 404",
         )
     if auth_control == "cr" and code != 0:
-        # cr also prints progress and Cobra usage. Require one complete quota
-        # error, and reject any additional failure instead of matching one line
-        # inside a mixed diagnostic (including errors appended on that line).
-        errors = [line.strip() for line in output.splitlines() if re.search(
-            r"\b(?:errors?|failed|failure|fatal|panic|exception|traceback|timeout|"
-            r"TLS|SSL|certificate|DNS|connection)\b|timed out|no such host|HTTP(?:/[0-9.]+)? [45][0-9]{2}",
-            line, re.I)]
-        return len(errors) == 1 and bool(re.fullmatch(
-            r"Error: GET https://api\.github\.com/repos/helm/chart-releaser/releases/tags/v1\.6\.0: "
-            r"403 API rate limit exceeded"
-            r"(?: \[rate reset in [-0-9.hmsµ]+\])?", errors[0]))
+        return bool(re.fullmatch(r"403 API rate limit exceeded(?: \[rate reset in [-0-9.hmsµ]+\])?",
+                                 chart_api_error(output)))
     return code == 0
 
 
@@ -275,6 +280,14 @@ def qualify_clients(profile, home, run):
                 return False
         code, output = run(healthy_command, env, working)
         healthy = accepted(code, output, auth_control=client)
+        if client == "cr" and code == 1 and re.fullmatch(
+                r"403 API rate limit of 60 still exceeded until \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0000 UTC, "
+                r"not making remote request\. \[rate reset in [-0-9.hmsµ]+\]", chart_api_error(output)):
+            # cr retries internally, so go-github can hide the live 403 behind
+            # a local quota error. Start a fresh cr and require a live rejection
+            # of the dummy token, independent of the anonymous quota.
+            code, output = run(healthy_command + ["--token", DUMMY_TOKEN], env, working)
+            healthy = code == 1 and chart_api_error(output) == "401 Bad credentials []"
         good = version_code == 0 and all(row["distrusted"] for row in results) and healthy
         passed = passed and good
         print(json.dumps({"client": client, "version": version[:300],
