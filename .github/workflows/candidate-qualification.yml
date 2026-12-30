@@ -9,6 +9,7 @@ name: Candidate qualification
       - 'qualification/**'
       - 'images/trust/**'
       - '.github/workflows/node-consumer-canary.yml'
+      - '.github/workflows/cargo-audit-test.yml'
       - 'tests/test_candidate*.py'
       - 'tests/fixtures/candidate-*'
 permissions:
@@ -33,7 +34,7 @@ jobs:
           path: .coverage
           include-hidden-files: true
   candidate:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 120

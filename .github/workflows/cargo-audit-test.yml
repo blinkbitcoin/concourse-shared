@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
+      SOURCE: ddab16d81fea91ca7cacad30fd7bff1d31e34707
       IMAGE: local/rust-concourse:baseline
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +35,17 @@ jobs:
           trap 'docker rm "$container"' EXIT
           docker cp "$container:/out/bin/cargo-audit" receipts/cargo-audit
           sha256sum receipts/cargo-audit images/rust-concourse/cargo-audit/Cargo.lock > receipts/build-sha256.txt
-      - name: Build the baseline runtime from the unchanged qualification checkout
+      - uses: actions/checkout@v4
+        with:
+          repository: blinkbitcoin/concourse-shared
+          ref: ${{ env.SOURCE }}
+          path: image-source
+          persist-credentials: false
+      - name: Build the baseline runtime from the pinned candidate source
         run: |
-          git -C qualification-source rev-parse HEAD > receipts/runtime-source.txt
+          git -C image-source rev-parse HEAD > receipts/runtime-source.txt
           docker build --platform linux/amd64 --iidfile receipts/runtime-id.txt \
-            -f qualification-source/images/rust-concourse/Dockerfile -t "$IMAGE" qualification-source
+            -f image-source/images/rust-concourse/Dockerfile -t "$IMAGE" image-source
       - name: Require explicit TLS rejection and healthy Git fetch
         run: |
           set -o pipefail

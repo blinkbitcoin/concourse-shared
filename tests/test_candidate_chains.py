@@ -180,7 +180,11 @@ class ChainBindingTests(unittest.TestCase):
         self.assertEqual(local["env"]["SOURCE"], consumer["env"]["SOURCE"])
         self.assertIn(local["env"]["SOURCE"], docs)
         cargo = yaml.safe_load((root / ".github/workflows/cargo-audit-test.yml").read_text())
-        for workflow, job in [(matrix, local), (canary, consumer), (cargo, cargo["jobs"]["cargo-audit"])]:
+        runtime = cargo["jobs"]["cargo-audit"]
+        self.assertEqual(runtime["env"]["SOURCE"], local["env"]["SOURCE"])
+        self.assertIn("qualification-source/qualification:/source/qualification:ro", str(runtime))
+        self.assertIn("image-source/images/rust-concourse/Dockerfile", str(runtime))
+        for workflow, job in [(matrix, local), (canary, consumer), (cargo, runtime)]:
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             self.assertNotIn("permissions", job)
             self.assertNotIn("us.gcr.io", str(job))
