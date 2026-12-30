@@ -10,7 +10,8 @@ permissions:
   contents: read
 jobs:
   cargo-audit:
-    runs-on: ubuntu-latest
+    # The pinned 386 gh client gets ENOSYS opening sockets on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       SOURCE: ddab16d81fea91ca7cacad30fd7bff1d31e34707

@@ -36,7 +36,8 @@ jobs:
   candidate:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: contracts
-    runs-on: ubuntu-latest
+    # The pinned 386 gh client gets ENOSYS opening sockets on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy: &profiles
       fail-fast: false
@@ -115,7 +116,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: ubuntu-latest
+    # Keep the published and rebuilt 386 gh probes on the same runner OS.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy: *profiles
     env:

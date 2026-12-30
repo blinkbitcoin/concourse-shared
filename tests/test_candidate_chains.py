@@ -168,6 +168,7 @@ class ChainBindingTests(unittest.TestCase):
             self.assertIn(f'| {row["profile"]} | {row["repository"]} | {row["digest"]} |', docs)
         local = matrix["jobs"]["candidate"]
         published = matrix["jobs"]["published"]
+        self.assertEqual(published["env"]["IMAGE"], "us.gcr.io/galoy-org/${{ matrix.repository }}@${{ matrix.digest }}")
         self.assertEqual(local["strategy"], published["strategy"])
         self.assertIn("github.event_name == 'pull_request'", local["if"])
         self.assertIn("github.ref == 'refs/heads/main'", published["if"])
@@ -181,6 +182,11 @@ class ChainBindingTests(unittest.TestCase):
         self.assertIn(local["env"]["SOURCE"], docs)
         cargo = yaml.safe_load((root / ".github/workflows/cargo-audit-test.yml").read_text())
         runtime = cargo["jobs"]["cargo-audit"]
+        harness = [step["with"]["ref"] for step in runtime["steps"]
+                   if step.get("with", {}).get("path") == "qualification-source"]
+        self.assertEqual(harness, ["d1db4db13ae2c187d987becc0da6875e770de865"])
+        for job in (local, published, runtime):
+            self.assertEqual(job["runs-on"], "ubuntu-24.04")
         self.assertEqual(runtime["env"]["SOURCE"], local["env"]["SOURCE"])
         self.assertIn("qualification-source/qualification:/source/qualification:ro", str(runtime))
         self.assertIn("image-source/images/rust-concourse/Dockerfile", str(runtime))
