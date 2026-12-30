@@ -15,6 +15,7 @@ on:
       - 'tests/test_prepare_image_tags.py'
       - 'tests/test_orphan_cleanup.py'
       - 'tests/test_nodejs_audit.py'
+      - 'tests/test_image_registry_privacy.py'
       - 'tests/smoke-cleanup-runtime.sh'
 permissions:
   contents: read
